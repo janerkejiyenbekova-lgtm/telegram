@@ -1,0 +1,76 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  build-and-test:
+    name: Build & Verify (Frontend + Server)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript & Vite production build
+        run: npm run build
+
+      - name: Verify backend syntax
+        run: |
+          node --check server/index.js
+          node --check server/socket/index.js
+          node --check server/routes/auth.js
+          node --check server/routes/chats.js
+          node --check server/routes/messages.js
+          node --check server/routes/users.js
+          node --check server/routes/upload.js
+
+      - name: Smoke test backend health endpoint
+        run: |
+          node server/index.js &
+          SERVER_PID=$!
+          sleep 2
+          curl -f http://localhost:3001/api/health
+          kill $SERVER_PID
+
+      - name: Upload frontend build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+  deploy:
+    name: Deploy to Production
+    needs: build-and-test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Deploy via SSH (VPS)
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: 'dist/*'
+          target: '/var/www/telegram-web-clone'
